@@ -4,6 +4,7 @@
 // v2: high-poly petals with painted velvet texture + normal map, translucent edges,
 // inner-face darkening, veined two-tone leaves, textured stem, curved thorns, fuzzy sepals.
 import * as THREE from 'three';
+import {INTRO as RINGS,ringGeo,petalMaterial} from './rose.js';
 
 const PI=Math.PI,clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),lerp=(a,b,t)=>a+(b-a)*t;
 const smooth=t=>{t=clamp(t);return t*t*(3-2*t)};
@@ -24,33 +25,6 @@ function normalFromHeight(hc,str){const n=hc.width,src=hc.getContext('2d').getIm
  oc.putImageData(img,0,0);const t=new THREE.CanvasTexture(out);t.colorSpace=THREE.NoColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;return t}
 function blob(x,cx,cy,r,col){const g=x.createRadialGradient(cx,cy,0,cx,cy,r);g.addColorStop(0,col);g.addColorStop(1,col.replace(/[\d.]+\)$/,'0)'));x.fillStyle=g;x.fillRect(cx-r,cy-r,r*2,r*2)}
 
-function petalTextures(){
- const N=512,R=rng(7);
- // vein paths fan out from the petal base (canvas bottom = petal base, top = tip)
- const veins=[];for(let i=0;i<110;i++){const f=(i+R()*.6)/110,ex=f*N,sx=N*.5+(f-.5)*N*.22;veins.push({sx,ex,cx:lerp(sx,ex,.35)+(R()-.5)*30,ey:R()*N*.12,w:.6+R()*1.6,a:.4+R()*.6})}
- const c=mkCanvas(N),x=c.getContext('2d');
- const g=x.createLinearGradient(0,0,0,N);
- [[0,'#ff9aa0'],[.08,'#ff6b7c'],[.24,'#ef3149'],[.48,'#c9142f'],[.72,'#8e0a20'],[.9,'#52040f'],[1,'#2c0208']].forEach(([s,cl])=>g.addColorStop(s,cl));
- x.fillStyle=g;x.fillRect(0,0,N,N);
- // soft mottling
- for(let i=0;i<260;i++){const cx=R()*N,cy=R()*N,r=12+R()*60;x.globalCompositeOperation=R()<.55?'multiply':'screen';
-  blob(x,cx,cy,r,R()<.55?`rgba(110,0,25,${.05+R()*.08})`:`rgba(255,150,165,${.04+R()*.07})`)}
- // light catching the rolled edges and the lip
- x.globalCompositeOperation='screen';
- const eg=x.createLinearGradient(0,0,N,0);eg.addColorStop(0,'rgba(255,140,150,.55)');eg.addColorStop(.16,'rgba(255,140,150,0)');eg.addColorStop(.84,'rgba(255,140,150,0)');eg.addColorStop(1,'rgba(255,140,150,.55)');
- x.fillStyle=eg;x.fillRect(0,0,N,N*.75);
- const tg=x.createLinearGradient(0,0,0,N*.25);tg.addColorStop(0,'rgba(255,190,190,.45)');tg.addColorStop(1,'rgba(255,190,190,0)');x.fillStyle=tg;x.fillRect(0,0,N,N*.25);
- // veins: dark streaks with a faint light shoulder
- veins.forEach(v=>{x.globalCompositeOperation='multiply';x.strokeStyle=`rgba(95,0,24,${.22*v.a})`;x.lineWidth=v.w;x.beginPath();x.moveTo(v.sx,N);x.quadraticCurveTo(v.cx,N*.45,v.ex,v.ey);x.stroke();
-  x.globalCompositeOperation='screen';x.strokeStyle=`rgba(255,160,170,${.1*v.a})`;x.lineWidth=v.w*.8;x.beginPath();x.moveTo(v.sx+2,N);x.quadraticCurveTo(v.cx+2.5,N*.45,v.ex+2.5,v.ey);x.stroke()});
- x.globalCompositeOperation='source-over';
- const map=new THREE.CanvasTexture(c);map.colorSpace=THREE.SRGBColorSpace;map.anisotropy=8;
- // height: veins as soft ridges + fine velvet grain
- const h=mkCanvas(N),hx=h.getContext('2d');hx.fillStyle='#808080';hx.fillRect(0,0,N,N);
- for(let i=0;i<9000;i++){const v=R()<.5?0:255;hx.fillStyle=`rgba(${v},${v},${v},.07)`;hx.fillRect(R()*N,R()*N,1+R()*2,1+R()*2)}
- veins.forEach(v=>{[[v.w*4,.1],[v.w*1.8,.22]].forEach(([w,a])=>{hx.strokeStyle=`rgba(255,255,255,${a*v.a})`;hx.lineWidth=w;hx.beginPath();hx.moveTo(v.sx,N);hx.quadraticCurveTo(v.cx,N*.45,v.ex,v.ey);hx.stroke()})});
- return {map,normal:normalFromHeight(h,2.2)};
-}
 function leafTextures(){
  const N=512,R=rng(19),c=mkCanvas(N),x=c.getContext('2d');
  const g=x.createLinearGradient(0,N,0,0);g.addColorStop(0,'#1d5e2a');g.addColorStop(.5,'#2f8a3c');g.addColorStop(1,'#4aa553');x.fillStyle=g;x.fillRect(0,0,N,N);
@@ -74,19 +48,6 @@ function radialTex(inner,outer){const c=mkCanvas(256),x=c.getContext('2d');
  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t}
 
 // ================= shading =================
-// velvet petals: fresnel rim + sheen, darker inner face, light bleeding through thin edges
-function petalShader(mat,rimCol,key){mat.onBeforeCompile=s=>{
- s.fragmentShader=s.fragmentShader
-  .replace('#include <color_fragment>','#include <color_fragment>\n if(!gl_FrontFacing){diffuseColor.rgb*=vec3(.93,.85,.88);}')
-  .replace('#include <opaque_fragment>',`{vec3 V=normalize(vViewPosition);float nv=clamp(abs(dot(normal,V)),0.,1.);
-   float fr=pow(1.-nv,2.2);outgoingLight+=mix(diffuseColor.rgb,${v3s(rimCol)},.5)*fr*.32;
-   #ifdef USE_MAP
-   vec2 uvp=vMapUv;float edge=max(smoothstep(.55,1.,uvp.y),smoothstep(.3,.5,abs(uvp.x-.5)));
-   #else
-   float edge=.5;
-   #endif
-   float thin=pow(1.-nv,1.3)*edge;outgoingLight+=diffuseColor.rgb*vec3(1.,.42,.40)*thin*.55;}
-   #include <opaque_fragment>`)};mat.customProgramCacheKey=()=>'petal2'+key;return mat}
 // leaves: glossier darker top, lighter matte underside, soft rim
 function leafShader(mat,key){mat.onBeforeCompile=s=>{
  s.fragmentShader=s.fragmentShader
@@ -99,26 +60,6 @@ function fuzzShader(mat,key){mat.onBeforeCompile=s=>{s.fragmentShader=s.fragment
  #include <opaque_fragment>`)};mat.customProgramCacheKey=()=>'fuzz2'+key;return mat}
 
 // ================= geometry =================
-// petal: plane bent into a cupped petal with rounded rolled lip; morph 0 = opened/curled-back
-function petalGeo(w,h,seg,ri){
- const g=new THREE.PlaneGeometry(1,1,seg,seg),pos=g.attributes.position,n=pos.count;
- const A=new Float32Array(n*3),B=new Float32Array(n*3),C=new Float32Array(n*3);
- const f=(u,v,cup,curl,roll,lip,o,i)=>{const au=Math.abs(2*u);
-  const wid=w*((ri<6?.1:.38)+(ri<6?.9:.62)*Math.pow(Math.sin(PI*(.07+.86*v)),ri<6?.5:.38));
-  o[i]=u*wid;
-  o[i+1]=v*h*(1-.16*Math.pow(au,2.4)*Math.pow(v,3.5))-h*.025*Math.pow(1-u*u*4,6)*Math.pow(v,10);
-  o[i+2]=-cup*4*u*u*wid*.5*(.25+.75*v)+curl*h*Math.pow(v,2.6)+roll*Math.pow(au,2.6)*Math.pow(v,1.3)*wid*.7+lip*h*Math.pow(smooth((v-.72)/.28),2)*(.7+.3*au)};
- const rr=Math.min(ri,5),inner=ri<6?.5+ri*.1:1;
- for(let i=0;i<n;i++){const u=pos.getX(i),v=pos.getY(i)+.5;
-  if(ri<6){f(u,v,1.1,.0+rr*.035,.05+rr*.05,.02+rr*.012,A,i*3);f(u,v,.42,.24+rr*.02,.48+rr*.04,.1+rr*.02,B,i*3)}
-  else{f(u,v,.85,.12,.25,.06,A,i*3);f(u,v,.32,.08,.22,.07,B,i*3)}
-  // fake AO toward the heart of the flower + brighter rolled edges
-  const ao=(.32+.68*Math.pow(v,.5))*inner,edge=1+.14*Math.pow(Math.abs(2*u),5)*v+.08*smooth((v-.8)/.2);
-  const s=Math.min(1.1,ao*edge);C[i*3]=s;C[i*3+1]=s*.97;C[i*3+2]=s*.97}
- g.setAttribute('position',new THREE.BufferAttribute(A,3));g.setAttribute('color',new THREE.BufferAttribute(C,3));g.computeVertexNormals();
- const t=new THREE.BufferGeometry();t.setIndex(g.index);t.setAttribute('position',new THREE.BufferAttribute(B,3));t.computeVertexNormals();
- g.morphAttributes.position=[t.attributes.position];g.morphAttributes.normal=[t.attributes.normal];return g}
-
 // leaf: serrated outline, folded at the midrib, curled and drooping tip
 function leafGeo(w,h,su=20,sv=64,fold=.42,droop=.16,curl=.12,teeth=13){
  const g=new THREE.PlaneGeometry(1,1,su,sv),pos=g.attributes.position,n=pos.count,C=new Float32Array(n*3);
@@ -138,7 +79,7 @@ function thornGeo(){const g=new THREE.ConeGeometry(.032,.12,18,10),p=g.attribute
 // tube rebuilt in place every frame (stem) — with uvs and node colouring
 function dynTube(segs,radial,mat,nodes){
  const n=(segs+1)*(radial+1),pos=new Float32Array(n*3),nor=new Float32Array(n*3),col=new Float32Array(n*3),uv=new Float32Array(n*2),idx=[];
- for(let i=0;i<segs;i++)for(let j=0;j<radial;j++){const a=i*(radial+1)+j,b=a+radial+1;idx.push(a,b,a+1,b,b+1,a+1)}
+ for(let i=0;i<segs;i++)for(let j=0;j<radial;j++){const a=i*(radial+1)+j,b=a+radial+1;idx.push(a,a+1,b,b,a+1,b+1)}
  const base=new THREE.Color(),node=new THREE.Color(0x7a3550),c=new THREE.Color();
  for(let i=0;i<=segs;i++){const u=i/segs;let nd=0;nodes.forEach(q=>{nd=Math.max(nd,Math.exp(-Math.pow((u-q)/.018,2)))});
   base.setRGB(.55+.3*u,.62+.38*u,.55+.3*u);
@@ -159,21 +100,17 @@ function dynTube(segs,radial,mat,nodes){
   g.attributes.position.needsUpdate=true;g.attributes.normal.needsUpdate=true};
  return mesh}
 
-// rings: 0-5 form the bud; 6-8 are the large outer petals that appear on tap and cover the screen
-const RINGS=[{n:3,w:.2,h:.34,r:.03,c:-.46,o:.15},{n:5,w:.27,h:.38,r:.07,c:-.4,o:.45},{n:6,w:.33,h:.41,r:.11,c:-.33,o:.72},
- {n:8,w:.39,h:.43,r:.15,c:-.25,o:1.0},{n:9,w:.45,h:.45,r:.19,c:-.16,o:1.22},{n:11,w:.5,h:.46,r:.23,c:-.06,o:1.42},
- {n:9,w:.85,h:1.0,r:.27,c:.5,o:1.5},{n:11,w:1.15,h:1.4,r:.32,c:.6,o:1.55},{n:13,w:1.5,h:1.9,r:.37,c:.7,o:1.6}];
+// rings 0-5 form the bud; 6-8 are the huge outer petals that open on tap and cover the screen (shapes in rose.js)
 const BUD_RINGS=6;
-// per-ring tint over the painted texture: deep in the heart, brighter outside
-const RING_TINT=[0x9a3a48,0xb04a58,0xc85a68,0xdc7480,0xec8a94,0xf7a0a8,0xffc4c8,0xffd0d2,0xffdcdc];
+const RING_COL=[0x8e0620,0xa30a26,0xb80f2b,0xcb1832,0xd9223b,0xe22e46,0xc9152f,0xbb102a,0xa80c25];
 
 export function createIntro({camera,scene}){
  const D=5;
  const root=new THREE.Group();root.position.set(0,0,-D);camera.add(root);
 
  // ---------- textures ----------
- const PT=petalTextures(),LT=leafTextures();
- const stemNormal=PT.normal.clone();stemNormal.repeat.set(2,1);stemNormal.needsUpdate=true;
+ const LT=leafTextures();
+ const stemNormal=LT.normal.clone();stemNormal.repeat.set(2,1);stemNormal.needsUpdate=true;
 
  // ---------- materials (matte velvet, rich detail) ----------
  const stemMat=fuzzShader(new THREE.MeshStandardMaterial({color:0x3f9a4a,vertexColors:true,roughness:.6,normalMap:stemNormal,normalScale:new THREE.Vector2(.5,.5),transparent:true}),'stem');
@@ -181,10 +118,7 @@ export function createIntro({camera,scene}){
  const sepalMat=fuzzShader(new THREE.MeshStandardMaterial({color:0xa8d0a0,map:LT.map,normalMap:LT.normal,normalScale:new THREE.Vector2(1.4,1.4),vertexColors:true,roughness:.8,side:THREE.DoubleSide,transparent:true}),'sepal');
  const petioleMat=new THREE.MeshStandardMaterial({color:0x3a8f45,roughness:.65,transparent:true});
  const thornMat=new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.5,transparent:true});
- const ringMats=RINGS.map((R,i)=>[0,1,2].map(k=>{const c=new THREE.Color(RING_TINT[i]).offsetHSL((k-1)*.008,0,(k-1)*.035);
-  return petalShader(new THREE.MeshPhysicalMaterial({color:c,map:PT.map,normalMap:PT.normal,normalScale:new THREE.Vector2(.55,.55),vertexColors:true,roughness:.68,
-   sheen:.9,sheenColor:new THREE.Color(0xff7d90),sheenRoughness:.5,clearcoat:0,envMapIntensity:.45,side:THREE.DoubleSide}),new THREE.Color(0xffc7d0),'r')}));
- const petalMats=ringMats.flat();
+const petalMats=RINGS.map((R,i)=>petalMaterial(RING_COL[i],{key:'i',rimCol:0xffb8c8,n:.4}));
  const fadeMats=[stemMat,leafMat,sepalMat,thornMat,petioleMat];
 
  // ---------- stem ----------
@@ -216,18 +150,12 @@ export function createIntro({camera,scene}){
  const calyxG=new THREE.SphereGeometry(.088,48,32);
  {const p=calyxG.attributes.position,c=new Float32Array(p.count*3);for(let i=0;i<p.count;i++){const y=p.getY(i)/.088,s=.62+.3*(y*.5+.5)+.05*Math.sin(Math.atan2(p.getZ(i),p.getX(i))*5);c.set([s,s,s],i*3)}calyxG.setAttribute('color',new THREE.BufferAttribute(c,3))}
  const calyx=new THREE.Mesh(calyxG,sepalMat);calyx.scale.set(1,.82,1);rose.add(calyx);
- const sepGeo=leafGeo(.1,.46,12,40,.55,.35,.2,0);
+ const sepGeo=leafGeo(.085,.3,12,36,.5,-.3,.25,0);
  const sepals=Array.from({length:5},(_,k)=>{const p=new THREE.Group();p.rotation.y=k/5*PI*2+.3;const m=new THREE.Mesh(sepGeo,sepalMat);m.position.set(0,-.02,.05);p.add(m);rose.add(p);return m});
  const bloom=new THREE.Group();rose.add(bloom);
  const backdrop=new THREE.Mesh(new THREE.CircleGeometry(1,96),new THREE.MeshBasicMaterial({map:radialTex('#5c0412','#a20e26'),transparent:true,depthWrite:true}));
  backdrop.rotation.x=-PI/2;backdrop.position.y=-.02;backdrop.scale.setScalar(.001);bloom.add(backdrop);
- let gidx=0;
- const rings=RINGS.map((R,ri)=>{const grp=new THREE.Group();bloom.add(grp);const geo=petalGeo(R.w,R.h,ri<BUD_RINGS?42:34,ri);const ps=[];
-  for(let i=0;i<R.n;i++){const jit=Math.sin(i*12.9+ri*7.3),jit2=Math.sin(i*4.1+ri*2.7);
-   const piv=new THREE.Group();piv.rotation.y=i/R.n*PI*2+ri*2.39996+jit*.12;piv.position.y=ri<BUD_RINGS?(BUD_RINGS-ri)*.026:(8-ri)*.03+i*.012;
-   const m=new THREE.Mesh(geo,ringMats[ri][(gidx++)%3]);m.position.z=R.r*(1+.2*i/R.n);m.rotation.x=R.c+(ri<BUD_RINGS?.05:.12)*i/R.n;m.rotation.z=jit2*.05;m.scale.set(1+jit*.05,1+jit2*.05,1);
-   piv.add(m);grp.add(piv);ps.push({m,j:jit*.04+jit2*.03,sh:(ri<BUD_RINGS?.05:.12)*i/R.n})}
-  return {grp,R,ri,ps}});
+ const MOB=window.__Q==='mobile',rings=RINGS.map((R,ri)=>{const grp=new THREE.Group();bloom.add(grp);const m=new THREE.Mesh(ringGeo(R,ri,MOB?18:24,MOB?24:32),petalMats[ri]);grp.add(m);return {grp,m,ri}});
 
  // ---------- scratch (no per-frame allocation) ----------
  const v1=new THREE.Vector3(),v2=new THREE.Vector3(),v3=new THREE.Vector3(),tip=new THREE.Vector3(),tan=new THREE.Vector3();
@@ -244,7 +172,7 @@ export function createIntro({camera,scene}){
    const halfH=D*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),halfW=halfH*camera.aspect;
    const portrait=camera.aspect<1;
    geom.baseY=-halfH-.35;geom.tipY=halfH*(portrait?.2:.12);geom.amp=Math.min(.34,halfW*.42);
-   const budScale=(portrait?1.05:1.15)*Math.min(1,halfH/1.82);
+   const budScale=(portrait?1.42:1.4)*Math.min(1,halfH/1.82);
 
    // ---- stem growth (0–1.7s) ----
    const g=Math.max(.001,outCubic(G/1.7));
@@ -267,12 +195,12 @@ export function createIntro({camera,scene}){
    const emerge=clamp((G-1.85)/.85);                   // petals push out of the calyx
    const breathe=G>2.7&&!tapped?1+Math.sin(t*1.9)*.025:1;
    calyx.scale.set(calK,calK*.82,calK);calyx.visible=calK>.01;
-   sepals.forEach((m,k)=>{m.visible=calK>.01;m.scale.setScalar(calK*(1+.25*emerge));m.position.z=.085+.16*smooth(emerge);m.rotation.x=lerp(.02,1.95,smooth((emerge-.25)/.75))+Math.sin(t*1.4+k)*.03});
+   sepals.forEach((m,k)=>{m.visible=calK>.01;m.scale.setScalar(calK*(1+.25*emerge));m.position.z=.06+.02*smooth(emerge);m.rotation.x=lerp(.02,1.42+.28*Math.sin(k*2.3),smooth((emerge-.2)/.8))+Math.sin(t*1.4+k)*.03});
 
    // ---- tap: turn to viewer, grow, bloom, fly through ----
    const turn=smooth(H/.45),grow=tapped?backOut(H/.5):0,fly=tapped?inCubic((H-.8)/1.05):0;
    const cover=Math.hypot(halfW,halfH)*1.12;
-   const bigScale=cover/1.85;
+   const bigScale=cover/1.75;
    head.position.set(lerp(tip.x,0,turn),lerp(tip.y,0,turn),lerp(tip.z,0,turn)+fly*(D-.35));
    head.quaternion.slerpQuaternions(q1,qFace,turn);
    const sc=lerp(budScale*breathe,bigScale,grow)*(1+2.4*fly);head.scale.setScalar(sc);
@@ -280,13 +208,13 @@ export function createIntro({camera,scene}){
    glow.material.opacity=tapped?.5*(1-clamp(H/.4)):.5*smooth((G-1.9)/.8)*(.85+.15*Math.sin(t*1.9));
    glow.position.set(tip.x,tip.y,-.6);glow.scale.setScalar(budScale*2.6);
 
-   rings.forEach(({grp,R,ri,ps})=>{
+   rings.forEach(({grp,m,ri})=>{
     let k,open;
     if(ri<BUD_RINGS){const d=(BUD_RINGS-1-ri)*.05;k=calK*lerp(.22,1,smooth((emerge-d)/(1-d)));grp.position.y=lerp(.03,0,smooth((emerge-d)/(1-d)));
      open=tapped?elastic(clamp((H-(BUD_RINGS-1-ri)*.035)/.95)):0}
     else{k=tapped?backOut(clamp((H-.03-(ri-BUD_RINGS)*.06)/.42)):0;open=tapped?elastic(clamp((H-(8-ri)*.035)/.95)):0}
-    grp.visible=k>.005;grp.scale.setScalar(Math.max(.001,k));
-    ps.forEach(p=>{p.m.rotation.x=R.c+p.sh+(R.o-R.c+p.j-(ri<BUD_RINGS?0:p.sh*1.6))*open+(tapped?0:Math.sin(t*1.9+ri)*.012);p.m.morphTargetInfluences[0]=clamp(open*1.05,0,1.1)})});
+    grp.visible=k>.005;grp.scale.setScalar(Math.max(.001,k));m.rotation.y=(1-Math.min(1,open))*(ri*.05)+(tapped?0:Math.sin(t*1.3+ri*.6)*.02);
+    m.morphTargetInfluences[0]=clamp(open*1.02,0,1.12)+(tapped||ri>=BUD_RINGS?0:smooth((G-2.4)/1.2)*(.05+.035*ri/5)+Math.sin(t*1.9+ri*.5)*.008)});
    backdrop.scale.setScalar(Math.max(.001,1.7*smooth((H-.12)/.35)));backdrop.visible=tapped;
 
    // ---- stem falls away ----

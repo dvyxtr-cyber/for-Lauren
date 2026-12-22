@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {mergeVertices,mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {rim,Spring,eyeMaterial,backOut} from './kit.js';
+import {EYE} from './cat.js';
 
 const PI=Math.PI,clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),lerp=(a,b,t)=>a+(b-a)*t;
 const smooth=t=>{t=clamp(t);return t*t*(3-2*t)};
@@ -18,9 +20,6 @@ function vnoiseT(x,y,P){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,
 function fbmT(x,y,o=4){let s=0,a=.5,f=1;for(let i=0;i<o;i++){s+=a*vnoiseT(x*f,y*f,8*f);f*=2;a*=.5}return s}
 const mv=g=>{g.deleteAttribute('uv');g.deleteAttribute('normal');return mergeVertices(g)};
 
-function rim(mat,col,pow,str){mat.onBeforeCompile=s=>{s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',
- `{float fr=pow(1.-clamp(abs(dot(normal,normalize(vViewPosition))),0.,1.),${pow.toFixed(2)});outgoingLight+=mix(diffuseColor.rgb,vec3(${col.r.toFixed(3)},${col.g.toFixed(3)},${col.b.toFixed(3)}),.5)*fr*${str.toFixed(2)};}
- #include <opaque_fragment>`)};mat.customProgramCacheKey=()=>'mcrim'+pow+str+col.getHex();return mat}
 function canvasTex(w,h,draw){const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'),w,h);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t}
 
 // ---- decode cat.json part; keeps raw sRGB bytes for recolouring ----
@@ -69,7 +68,7 @@ function recolour(src,coat,part,off){
 // ---- dynamic tube (tail) ----
 function dynTube(segs,radial,mat,colorFn){
  const n=(segs+1)*(radial+1),pos=new Float32Array(n*3),nor=new Float32Array(n*3),col=new Float32Array(n*3),idx=[];
- for(let i=0;i<segs;i++)for(let j=0;j<radial;j++){const a=i*(radial+1)+j,b=a+radial+1;idx.push(a,b,a+1,b,b+1,a+1)}
+ for(let i=0;i<segs;i++)for(let j=0;j<radial;j++){const a=i*(radial+1)+j,b=a+radial+1;idx.push(a,a+1,b,b,a+1,b+1)}
  for(let i=0;i<=segs;i++)for(let j=0;j<=radial;j++){const c=colorFn(i/segs);col.set(c,(i*(radial+1)+j)*3)}
  const g=new THREE.BufferGeometry();g.setIndex(idx);g.setAttribute('position',new THREE.BufferAttribute(pos,3).setUsage(THREE.DynamicDrawUsage));
  g.setAttribute('normal',new THREE.BufferAttribute(nor,3).setUsage(THREE.DynamicDrawUsage));g.setAttribute('color',new THREE.BufferAttribute(col,3));
@@ -90,17 +89,17 @@ export function createIslands({world,catData,sfx=()=>{}}){
 
  // ---------- islands (high-detail sculpted floating earth) ----------
  const ISL=[
-  {p:[-2.3,1.2,-6.0],s:.84,r:1.05,rock:[176,150,214],top:'snow',cats:[0,5],props:['tree','gift'],seed:1.3},
-  {p:[2.6,1.6,-7.4],s:.8,r:1.15,rock:[222,168,140],top:'grass',cats:[1,3],props:['cane','tree'],seed:7.1},
-  {p:[-2.9,4.0,-12],s:.85,r:1.25,rock:[150,200,190],top:'snow',cats:[2],props:['tree','bush'],seed:3.7},
-  {p:[2.95,4.1,-13],s:.8,r:1.2,rock:[230,196,140],top:'grass',cats:[4],props:['gift','tree'],seed:5.2},
+  {p:[-2.3,1.2,-6.0],s:.84,r:1.05,rock:[196,170,232],top:'snow',cats:[0,5],props:['tree','gift'],seed:1.3},
+  {p:[2.6,1.6,-7.4],s:.8,r:1.15,rock:[240,186,160],top:'grass',cats:[1,3],props:['cane','tree'],seed:7.1},
+  {p:[-2.9,4.0,-12],s:.85,r:1.25,rock:[172,216,212],top:'snow',cats:[2],props:['tree','bush'],seed:3.7},
+  {p:[2.95,4.1,-13],s:.8,r:1.2,rock:[244,212,164],top:'grass',cats:[4],props:['gift','tree'],seed:5.2},
  ];
- const islands=[],hitIsland=[],bulbs=[];
+ const islands=[],hitIsland=[],bulbSets=[],bulbG=new THREE.SphereGeometry(.045,10,8),bulbM=new THREE.MeshBasicMaterial({toneMapped:false}),bc3=new THREE.Color();
  // ---- shared textures (4 new): rock/bark detail, rock/bark normal, gift paper, star glow ----
- const rockTex=canvasTex(256,256,(x,w,h)=>{x.fillStyle='#e6e6e6';x.fillRect(0,0,w,h);
-  for(let i=0;i<900;i++){const v=150+Math.floor(fbm(i*.37,i*.11,1.7)*60+Math.random()*80);x.fillStyle=`rgba(${v},${v},${v},.35)`;x.beginPath();x.ellipse(Math.random()*w,Math.random()*h,2+Math.random()*10,1+Math.random()*4,Math.random()*PI,0,PI*2);x.fill()}
-  x.strokeStyle='rgba(70,60,70,.45)';for(let i=0;i<26;i++){x.lineWidth=.6+Math.random()*1.4;x.beginPath();let px=Math.random()*w,py=Math.random()*h;x.moveTo(px,py);for(let k=0;k<6;k++){px+=(Math.random()-.5)*40;py+=Math.random()*18;x.lineTo(px,py)}x.stroke()}
-  for(let i=0;i<1800;i++){const v=Math.random()<.5?90:245;x.fillStyle=`rgba(${v},${v},${v},.5)`;x.fillRect(Math.random()*w,Math.random()*h,1,1)}});
+ const rockTex=canvasTex(256,256,(x,w,h)=>{x.fillStyle='#f2f2f2';x.fillRect(0,0,w,h);
+  for(let i=0;i<900;i++){const v=195+Math.floor(fbm(i*.37,i*.11,1.7)*30+Math.random()*45);x.fillStyle=`rgba(${v},${v},${v},.35)`;x.beginPath();x.ellipse(Math.random()*w,Math.random()*h,2+Math.random()*10,1+Math.random()*4,Math.random()*PI,0,PI*2);x.fill()}
+  x.strokeStyle='rgba(120,100,130,.3)';for(let i=0;i<26;i++){x.lineWidth=.6+Math.random()*1.4;x.beginPath();let px=Math.random()*w,py=Math.random()*h;x.moveTo(px,py);for(let k=0;k<6;k++){px+=(Math.random()-.5)*40;py+=Math.random()*18;x.lineTo(px,py)}x.stroke()}
+  for(let i=0;i<1800;i++){const v=Math.random()<.5?170:250;x.fillStyle=`rgba(${v},${v},${v},.5)`;x.fillRect(Math.random()*w,Math.random()*h,1,1)}});
  rockTex.wrapS=rockTex.wrapT=THREE.RepeatWrapping;rockTex.repeat.set(5,3);
  const rockNrm=(()=>{const N=256,c=document.createElement('canvas');c.width=c.height=N;const x=c.getContext('2d'),img=x.createImageData(N,N),hgt=new Float32Array(N*N);
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){const u=i/N*8,v=j/N*8;let hv=fbmT(u,v,5);hv+=.6*Math.abs(Math.sin(v*2.3+fbmT(u*.5,v*.5,2)*3));hgt[j*N+i]=hv}
@@ -115,7 +114,7 @@ export function createIslands({world,catData,sfx=()=>{}}){
  const blobTex=canvasTex(64,64,(x,w)=>{const g=x.createRadialGradient(32,32,0,32,32,32);g.addColorStop(0,'rgba(40,20,60,.5)');g.addColorStop(1,'rgba(40,20,60,0)');x.fillStyle=g;x.fillRect(0,0,w,w)});
  const blobM=new THREE.MeshBasicMaterial({map:blobTex,transparent:true,depthWrite:false});const blobG=new THREE.CircleGeometry(.5,24);blobG.rotateX(-PI/2);
  // ---- materials (matte, rim-lit) ----
- const rockM=rim(new THREE.MeshStandardMaterial({vertexColors:true,map:rockTex,normalMap:rockNrm,normalScale:new THREE.Vector2(.9,.9),roughness:.92}),new THREE.Color(0xffd6f0),2.6,.22);
+ const rockM=rim(new THREE.MeshStandardMaterial({vertexColors:true,map:rockTex,normalMap:rockNrm,normalScale:new THREE.Vector2(.42,.42),roughness:.92}),new THREE.Color(0xffc8ea),2.2,.42);
  const snowM=rim(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.95}),new THREE.Color(0xdfe4ff),2.2,.3);
  const grassM=rim(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.88}),new THREE.Color(0xe8ffc8),2.4,.22);
  const rootM=new THREE.MeshStandardMaterial({color:0x6b4a3a,map:rockTex,normalMap:rockNrm,roughness:.9});
@@ -156,9 +155,9 @@ export function createIslands({world,catData,sfx=()=>{}}){
    p.setXYZ(i,Math.cos(az)*rad,y,Math.sin(az)*rad);
    uv[i*2]=az/(2*PI)+.5;uv[i*2+1]=-y/(r*1.6);
    // colour: soil band under lip, strata rock tinted per island, dark crevices, darker toward the bottom
-   const soil=smooth((y+.3*r)/(.14*r)),band=.82+.18*Math.sign(st)*Math.min(1,Math.abs(st)*3),crev=.74+.26*clamp(n*1.6+.6),
-    deep=.68+.32*smooth((y+1.45*r)/(1.2*r)),lipAO=1-.35*Math.exp(-Math.pow((y+.22*r)/(.1*r),2))*under;
-   const rk=[lerp(.8,tint[0],.85)*band*1.08,lerp(.8,tint[1],.85)*band*1.08,lerp(.82,tint[2],.85)*band*1.08],sl=[.56,.38,.28];
+   const soil=smooth((y+.3*r)/(.14*r)),band=.9+.1*Math.sign(st)*Math.min(1,Math.abs(st)*2.2),crev=.82+.18*clamp(n*1.6+.6),
+    deep=.8+.2*smooth((y+1.45*r)/(1.2*r)),lipAO=1-.35*Math.exp(-Math.pow((y+.22*r)/(.1*r),2))*under;
+   const rk=[lerp(.8,tint[0],.85)*band*1.08,lerp(.8,tint[1],.85)*band*1.08,lerp(.82,tint[2],.85)*band*1.08],sl=[.66,.45,.36];
    const f=crev*deep*lipAO;col.push(...C3(lerp(rk[0],sl[0],soil)*f,lerp(rk[1],sl[1],soil)*f,lerp(rk[2],sl[2],soil)*f))}
   setCols(g,col);g.setAttribute('uv',new THREE.BufferAttribute(uv,2));g.computeVertexNormals();return g}
 
@@ -167,11 +166,11 @@ export function createIslands({world,catData,sfx=()=>{}}){
   if(I.top==='snow')y+=.075*r*smooth((d-.45)/.4)*(.55+.45*fbm(x*2.6+I.seed,0,z*2.6,3))+.012*r*fbm(x*9,1,z*9,2);
   else y+=.018*r*fbm(x*5+I.seed,0,z*5,3);
   if(d>.94)y-=Math.pow((d-.94)/.13,1.6)*.2*r;return y};
- function islandCap(I){const r=I.r,R=38,A=120,pos=[],col=[],idx=[];
+ function islandCap(I){const r=I.r,R=window.__Q==='mobile'?24:38,A=window.__Q==='mobile'?84:120,pos=[],col=[],idx=[];
   for(let i=0;i<=R;i++){const s=i/R,rr=s*r*1.075;for(let a=0;a<=A;a++){const an=a/A*PI*2,jit=1+.025*fbm(Math.cos(an)*3+I.seed,s,Math.sin(an)*3,2)*s,x=Math.cos(an)*rr*jit,z=Math.sin(an)*rr*jit;
    const y=capY(I,x,z);pos.push(x,y,z);const d=rr/r,n=fbm(x*4+I.seed,y*4,z*4,3);
    if(I.top==='snow'){const crease=clamp(.5-n*1.4),edge=smooth((d-.92)/.12),c=[lerp(1,.78,crease*.6+edge*.5),lerp(1,.8,crease*.6+edge*.5),lerp(1,.96,crease*.3+edge*.2)];col.push(...C3(...c))}
-   else{const e=smooth((d-.9)/.15),c=[lerp(.47,.36,e)+.06*n,lerp(.78,.58,e)+.08*n,lerp(.42,.3,e)+.03*n];col.push(...C3(...c))}}}
+   else{const e=smooth((d-.9)/.15),c=[lerp(.6,.46,e)+.06*n,lerp(.85,.68,e)+.08*n,lerp(.46,.36,e)+.03*n];col.push(...C3(...c))}}}
   for(let i=0;i<R;i++)for(let a=0;a<A;a++){const k=i*(A+1)+a,k2=k+A+1;idx.push(k,k+1,k2,k2,k+1,k2+1)}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));setCols(g,col);g.setIndex(idx);g.computeVertexNormals();return g}
 
@@ -180,7 +179,7 @@ export function createIslands({world,catData,sfx=()=>{}}){
   const c=[];for(let i=0;i<g.attributes.position.count;i++){const yy=-g.attributes.position.getY(i)/.22;c.push(...C3(lerp(1,.82,yy),lerp(1,.84,yy),lerp(1,.97,yy)))}setCols(g,c);return g})();
  // dangling rock
  const hangRockG=(()=>{const g=mv(new THREE.IcosahedronGeometry(1,3)),p=g.attributes.position,c=[];for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),n=fbm(x*2.3,y*2.3,z*2.3,4);const s=1+.22*n;p.setXYZ(i,x*s,y*s*1.25,z*s);
-  const f=.6+.4*clamp(n+.6);c.push(...C3(.62*f,.56*f,.66*f))}setCols(g,c);const uvA=new Float32Array(p.count*2);for(let i=0;i<p.count;i++){uvA[i*2]=Math.atan2(p.getZ(i),p.getX(i))/(2*PI)+.5;uvA[i*2+1]=p.getY(i)*.4+.5}g.setAttribute('uv',new THREE.BufferAttribute(uvA,2));g.computeVertexNormals();return g})();
+  const f=.6+.4*clamp(n+.6);c.push(...C3(.8*f,.7*f,.86*f))}setCols(g,c);const uvA=new Float32Array(p.count*2);for(let i=0;i<p.count;i++){uvA[i*2]=Math.atan2(p.getZ(i),p.getX(i))/(2*PI)+.5;uvA[i*2+1]=p.getY(i)*.4+.5}g.setAttribute('uv',new THREE.BufferAttribute(uvA,2));g.computeVertexNormals();return g})();
 
  // ---- grass tufts / flowers / pebbles (instanced) ----
  const tuftG=(()=>{const parts=[];for(let b=0;b<7;b++){const g=new THREE.PlaneGeometry(.022,.16,1,5),p=g.attributes.position,c=[];const lean=.25+Math.random()*.45,len=.7+Math.random()*.5;
@@ -193,11 +192,11 @@ export function createIslands({world,catData,sfx=()=>{}}){
  const pebbleG=(()=>{const g=mv(new THREE.IcosahedronGeometry(.04,2)),p=g.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),s=1+.25*fbm(x*30,y*30,z*30,2);p.setXYZ(i,x*s*1.3,y*s*.6,z*s)}g.computeVertexNormals();return g})();
 
  // ---- trees ----
- function tierGeo(R,H,lumps,sd,snowy){const A=84,S=14,pos=[],col=[],idx=[];
+ function tierGeo(R,H,lumps,sd,snowy){const A=window.__Q==='mobile'?60:84,S=window.__Q==='mobile'?10:14,pos=[],col=[],idx=[];
   for(let s=0;s<=S;s++){const k=s/S;for(let a=0;a<=A;a++){const an=a/A*PI*2,ca=Math.cos(an),sa=Math.sin(an);
    const clump=Math.pow(Math.max(0,Math.sin(an*lumps+sd)),2.2),jag=vnoise(ca*7+sd,k*4,sa*7),nd=fbm(ca*3+sd,k*2,sa*3,3);
    const rr=R*k*(1+.2*clump*k+.07*jag*k);let y=-H*Math.pow(k,1.2)-.28*H*clump*k*k+.05*H*nd;
-   let c=[lerp(.05,.26,k)+.06*clump*k,lerp(.2,.55,k)+.1*clump*k,lerp(.12,.28,k)+.03*clump*k];
+   let c=[lerp(.08,.3,k)+.07*clump*k,lerp(.27,.62,k)+.1*clump*k,lerp(.2,.4,k)+.04*clump*k];
    const shade=.6+.4*k;c=c.map(v=>v*shade);
    if(snowy&&k>.42&&nd+.35*clump>.05){const sn=smooth((nd+.35*clump-.05)/.25)*smooth((k-.42)/.2);c=[lerp(c[0],.95,sn),lerp(c[1],.96,sn),lerp(c[2],1,sn)];y+=.035*H*sn}
    pos.push(ca*rr,y,sa*rr);col.push(...C3(...c))}}
@@ -214,7 +213,7 @@ export function createIslands({world,catData,sfx=()=>{}}){
   for(let j=0;j<tiers;j++){const k=j/(tiers-1),R=lerp(.5,.13,k),H=lerp(.3,.2,k),key=(snowy?'s':'g')+j;
    if(!tierCache[key])tierCache[key]=tierGeo(R,H,lerp(11,6,k)|0,j*1.7,snowy);
    const m=new THREE.Mesh(tierCache[key],needleM);const y=.42+j*.17+H;m.position.y=y;m.rotation.y=sd+j*.9;t.add(m);edges.push({y:y-H*.9,R:R*.92})}
-  const tip=new THREE.Mesh(new THREE.ConeGeometry(.05,.16,16),needleM);tip.geometry.setAttribute('color',new THREE.Float32BufferAttribute(Array.from({length:tip.geometry.attributes.position.count},()=>[.015,.09,.03]).flat(),3));tip.position.y=.42+6*.17+.18;t.add(tip);
+  const tip=new THREE.Mesh(new THREE.ConeGeometry(.05,.16,16),needleM);tip.geometry.setAttribute('color',new THREE.Float32BufferAttribute(Array.from({length:tip.geometry.attributes.position.count},()=>[.015,.09,.03]).flat(),3));tip.position.y=1.485;t.add(tip);
   const star=new THREE.Mesh(starG,starM);star.position.y=tip.position.y+.12;t.add(star);
   const glow=new THREE.Sprite(glowM);glow.scale.setScalar(.42);glow.position.copy(star.position);t.add(glow);t.userData.star=star;t.userData.glow=glow;
   const bb=new THREE.InstancedMesh(baubleG,baubleM,16),o=new THREE.Object3D(),cc=new THREE.Color(),bc=[0xe3192b,0xffd23f,0x4fb0ff,0xff7ac0,0xffffff];
@@ -267,22 +266,21 @@ export function createIslands({world,catData,sfx=()=>{}}){
   // string lights: sagging wire + bulbs around the rim
   {const N=10,pts=[],rimR=r*1.045;for(let i=0;i<N*6;i++){const a=i/(N*6)*PI*2+ii,ph=(i%6)/6,x=Math.cos(a)*rimR,z=Math.sin(a)*rimR;pts.push(new THREE.Vector3(x,capY(I,x*.97,z*.97)-.02-.045*r*Math.sin(ph*PI),z))}
    const w=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts,true),240,.007,5,true),wireM);g.add(w);
-   for(let k=0;k<N;k++){const p=pts[k*6+3],b=new THREE.Mesh(new THREE.SphereGeometry(.04,12,10),new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false}));b.position.copy(p);b.position.y-=.035;b.scale.set(.85,1.3,.85);
-    b.userData.c=new THREE.Color(bulbCols[k%4]);b.userData.p=k*.8+ii;g.add(b);bulbs.push(b)}}
+   const bs=new THREE.InstancedMesh(bulbG,bulbM,N),bo=new THREE.Object3D(),cols=[];for(let k=0;k<N;k++){const p=pts[k*6+3];bo.position.copy(p);bo.position.y-=.035;bo.scale.set(.85,1.3,.85);bo.updateMatrix();bs.setMatrixAt(k,bo.matrix);cols.push(new THREE.Color(bulbCols[k%4]));bs.setColorAt(k,cols[k])}g.add(bs);bulbSets.push({bs,cols,ph:ii})}
   body.userData.island=g;cap.userData.island=g;hitIsland.push(body,cap);group.add(g);islands.push(g)});
 
  // ---------- shared cat parts ----------
  const src={head:decode(catData.head_lo||catData.head),body:decode(catData.body_lo||catData.body),ear:decode(catData.ear_lo||catData.ear),arm:decode(catData.arm_lo||catData.arm)};
  const capGeo=(r,ang)=>{const g=new THREE.SphereGeometry(r,32,12,0,PI*2,0,ang);g.rotateX(PI/2);const p=g.attributes.position,uv=g.attributes.uv,R=r*Math.sin(ang);for(let i=0;i<p.count;i++)uv.setXY(i,p.getX(i)/R*.5+.5,p.getY(i)/R*.5+.5);return g};
- const eyeBallG=new THREE.SphereGeometry(.13,24,16),irisG=capGeo(.1315,.78),hiG=new THREE.SphereGeometry(.03,10,8),lidG=new THREE.SphereGeometry(.137,24,12,0,PI*2,0,PI/2);
- const eyeW=new THREE.MeshPhysicalMaterial({color:0xfbfbff,roughness:.2,clearcoat:.6}),hiM=new THREE.MeshBasicMaterial({color:new THREE.Color(1.5,1.5,1.5),toneMapped:false});
- const IRIS={green:['#e0f58a','#5fcf4a','#1f7a3a'],blue:['#d8f4ff','#5ab4ff','#1d4f9a'],amber:['#fff2a0','#f2b631','#9a5a0c'],copper:['#ffd9a0','#e07b2a','#7a3410']};
- const irisM={};for(const k in IRIS){const [a,b,c]=IRIS[k];irisM[k]=new THREE.MeshPhysicalMaterial({roughness:.25,clearcoat:.6,map:canvasTex(128,128,(x,w)=>{const m=w/2;const g=x.createRadialGradient(m,m,6,m,m,m);g.addColorStop(0,a);g.addColorStop(.5,b);g.addColorStop(1,c);x.fillStyle=g;x.beginPath();x.arc(m,m,m,0,PI*2);x.fill();x.fillStyle='#0b0610';x.beginPath();x.ellipse(m,m,m*.36,m*.46,0,0,PI*2);x.fill()})})}
- const arcG=new THREE.TorusGeometry(.07,.016,6,20,PI),arcM=new THREE.MeshStandardMaterial({color:0x2a1216,roughness:.5});
+ const eyeBallG=new THREE.SphereGeometry(EYE.r,22,16),lidG=new THREE.SphereGeometry(EYE.r*1.055,22,10,0,PI*2,0,PI/2);
+ const IRIS={green:[0x1f7a3a,0x5fcf4a,0xe6ff9a],blue:[0x1d4f9a,0x4fa8ff,0xd8f8ff],amber:[0x8a4a08,0xf2b631,0xfff6a8],copper:[0x7a3410,0xe88a34,0xffe2ac]};
+ const arcG=new THREE.TorusGeometry(.085,.016,6,20,PI),arcM=new THREE.MeshStandardMaterial({color:0x2a1216,roughness:.5});
  const goldM=new THREE.MeshStandardMaterial({color:0xffc93a,roughness:.35,metalness:.6}),redM=matte(0xd8263a,{roughness:.75}),whiteM=matte(0xfffaf2,{roughness:.95}),greenM=matte(0x2f9a5f),pinkM=matte(0xff7fae),blueM=matte(0x4f8fe8);
  const accessories=['hat','bell','scarf','bow','hat','bell'];
 
  // ---------- cats ----------
+ const hatG=(()=>{const c=new THREE.CatmullRomCurve3([[0,0,0],[.05,.24,0],[.17,.42,-.02],[.32,.42,-.04],[.4,.3,-.05]].map(p=>new THREE.Vector3(...p))),g=taperTube(c,16,14,.3,.03);const p=g.attributes.position,v=new THREE.Vector3(),q=new THREE.Vector3();for(let i=0;i<=16;i++){c.getPointAt(i/16,q);const w=.29*Math.pow(1-i/16,.85)+.02;for(let j=0;j<=14;j++){const k=i*15+j;v.fromBufferAttribute(p,k).sub(q).setLength(w).add(q);p.setXYZ(k,v.x,v.y,v.z)}}g.computeVertexNormals();return g})();
+ const hatW=(()=>{const b=new THREE.TorusGeometry(.285,.085,10,40),p=b.attributes.position;b.rotateX(PI/2);for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),n=1+.09*fbm(x*9,y*9,z*9,2);p.setXYZ(i,x*n,y*n*1.1,z*n)}const m=new THREE.IcosahedronGeometry(.1,3);const mm=mv(m);mm.translate(.42,.26,-.05);mm.computeVertexNormals();b.deleteAttribute('uv');b.computeVertexNormals();return mergeGeometries([b,mm])})();
  const cats=[],hitCats=[];
  const SLOTS=[];ISL.forEach((I,ii)=>I.cats.forEach((ci,k)=>SLOTS.push({ii,ci,k,n:I.cats.length})));
  SLOTS.forEach((sl,idx)=>{const coat=COATS[sl.ci],isl=islands[sl.ii],I=ISL[sl.ii];
@@ -290,28 +288,23 @@ export function createIslands({world,catData,sfx=()=>{}}){
   const din=-Math.sign(I.p[0]),sx=sl.n>1?din*(sl.k?.62:.02)*I.r:din*.3*I.r,sz=sl.n>1?(sl.k?.12:.32)*I.r:.2*I.r;cat.position.set(sx,isl.userData.top-.01,sz);cat.scale.setScalar(.38+(idx%3)*.025);
   cat.rotation.y=din*-.3;
   const body=new THREE.Mesh(recolour(src.body,coat,'body',new THREE.Vector3()),furMat);bodyG.add(body);
-  const headG=new THREE.Group();headG.position.set(0,1.3,.02);bodyG.add(headG);
-  const head=new THREE.Mesh(recolour(src.head,coat,'head',new THREE.Vector3(0,1.3,.02)),furMat);headG.add(head);
+  const headG=new THREE.Group();headG.position.set(0,1.32,.04);bodyG.add(headG);
+  const head=new THREE.Mesh(recolour(src.head,coat,'head',new THREE.Vector3(0,1.32,.04)),furMat);headG.add(head);
   const earGeo=recolour(src.ear,coat,'ear',new THREE.Vector3(0,1.6,0));
-  const ears=[-1,1].map(s=>{const p=new THREE.Group();p.position.set(s*.29,.33,-.05);p.rotation.set(-.12,s*.25,-s*.36);headG.add(p);const m=new THREE.Mesh(earGeo,furMat);if(s>0)m.scale.x=-1;p.add(m);return p});
+  const ears=[-1,1].map(s=>{const p=new THREE.Group();p.position.set(s*.335,.33,-.04);p.rotation.set(-.1,s*.22,-s*.3);headG.add(p);const m=new THREE.Mesh(earGeo,furMat);m.scale.set(s>0?-1.08:1.08,1.08,1.08);p.add(m);return p});
   const lidM=rim(new THREE.MeshPhysicalMaterial({color:coat.lid,roughness:.72,sheen:.8,sheenColor:new THREE.Color(0xfff0e0)}),new THREE.Color(0xfff4ea),2.4,.4);
-  const lids=[],eyes=[],his=[],arcs=[];
-  [-1,1].forEach(s=>{const sock=new THREE.Group();sock.position.set(s*.19,.05,.385);headG.add(sock);
-   const ball=new THREE.Group();sock.add(ball);ball.add(new THREE.Mesh(eyeBallG,eyeW));ball.add(new THREE.Mesh(irisG,irisM[coat.iris]));eyes.push(ball);
-   const h=new THREE.Mesh(hiG,hiM);h.position.set(-.03*s+.02,.05,.125);sock.add(h);his.push(h);
-   const l=new THREE.Mesh(lidG,lidM);sock.add(l);lids.push(l);const a=new THREE.Mesh(arcG,arcM);a.position.set(0,-.02,.135);a.visible=false;sock.add(a);arcs.push(a)});
-  const armG2=recolour(src.arm,coat,'arm',new THREE.Vector3(-.37,.8,.2)),pivs=[-1,1].map(sx=>{const pv=new THREE.Group(),sh=new THREE.Group();sh.position.set(sx*.37,.8,.2);sh.rotation.x=-.5;bodyG.add(sh);sh.add(pv);
+  const lids=[],arcs=[],[ct,cm,cl]=IRIS[coat.iris],eyeM=eyeMaterial({top:ct,mid:cm,low:cl}),eu=eyeM.userData.u;
+  [-1,1].forEach(s=>{const sock=new THREE.Group();sock.position.set(s*EYE.x,EYE.y,EYE.z);sock.rotation.y=s*.2;sock.scale.z=.84;headG.add(sock);sock.add(new THREE.Mesh(eyeBallG,eyeM));
+   const l=new THREE.Mesh(lidG,lidM);sock.add(l);lids.push(l);const a=new THREE.Mesh(arcG,arcM);a.position.set(0,-.045,EYE.r*1.05);a.visible=false;sock.add(a);arcs.push(a)});
+  const armG2=recolour(src.arm,coat,'arm',new THREE.Vector3(-.36,.8,.14)),pivs=[-1,1].map(sx=>{const pv=new THREE.Group(),sh=new THREE.Group();sh.position.set(sx*.36,.8,.14);sh.rotation.x=-.5;bodyG.add(sh);sh.add(pv);
    const am=new THREE.Mesh(armG2,furMat);if(sx>0)am.scale.x=-1;am.castShadow=true;pv.add(am);pv.rotation.z=sx<0?PI-.12:-(PI-.12);return pv});const armPiv=pivs[0],armPivR=pivs[1];
   // tail colours from coat
   const tb=coat.patch?[255,150,62]:coat.base,tt=coat.name==='white'||coat.name==='cream'?coat.cream:coat.name==='tuxedo'||coat.name==='black socks'?coat.base:coat.cream;
-  const tail=dynTube(16,8,furMat,u=>{const c=u>.85?tt:(coat.name==='grey tabby'&&Math.sin(u*34)>.4&&u<.8?coat.stripe:tb);return c.map(lin)});bodyG.add(tail);
-  const pts=Array.from({length:17},()=>new THREE.Vector3());
+  const tail=dynTube(18,8,furMat,u=>{const c=u>.85?tt:(coat.name==='grey tabby'&&Math.sin(u*34)>.4&&u<.8?coat.stripe:tb);return c.map(lin)});bodyG.add(tail);
+  const pts=Array.from({length:19},()=>new THREE.Vector3());
   // accessory
   const acc=accessories[idx%accessories.length],accG=new THREE.Group();
-  if(acc==='hat'){accG.position.set(.06,.34,-.02);accG.rotation.set(-.18,0,-.32);headG.add(accG);
-   const c=new THREE.Mesh(new THREE.ConeGeometry(.3,.62,24),redM);c.position.y=.32;c.rotation.z=.15;accG.add(c);
-   const br=new THREE.Mesh(new THREE.TorusGeometry(.3,.08,12,32),whiteM);br.rotation.x=PI/2;accG.add(br);
-   const pm=new THREE.Mesh(new THREE.SphereGeometry(.08,14,10),whiteM);pm.position.set(-.07,.64,0);accG.add(pm)}
+  if(acc==='hat'){accG.position.set(.05,.43,-.05);accG.rotation.set(-.16,0,-.24);headG.add(accG);accG.add(new THREE.Mesh(hatG,redM),new THREE.Mesh(hatW,whiteM))}
   if(acc==='bell'||acc==='scarf'){accG.position.set(0,.95,0);bodyG.add(accG);
    const t=new THREE.Mesh(new THREE.TorusGeometry(.42,acc==='scarf'?.09:.045,10,40),acc==='scarf'?(idx%2?blueM:greenM):redM);t.rotation.x=PI/2+.06;accG.add(t);
    if(acc==='bell'){const b=new THREE.Mesh(new THREE.SphereGeometry(.085,16,12),goldM);b.position.set(0,-.08,.45);accG.add(b)}
@@ -324,14 +317,14 @@ export function createIslands({world,catData,sfx=()=>{}}){
   cat.traverse(o=>{if(o.isMesh){o.castShadow=true;o.userData.mini=cat}});
   isl.add(cat);
   const role=['waver','sleepy','groomer','looker','hopper','looker'][idx%6];
-  cat.userData={arcs,role,coat:coat.name,body,head,headG,ears,eyes,lids,his,armPiv,armPivR,tail,pts,bodyG,baseY:cat.position.y,baseRy:cat.rotation.y,
+  cat.userData={arcs,eu,talkAt:-9,talk:0,sq:new Spring(0,240,12),earS:new Spring(0,170,9),wasHop:0,role,coat:coat.name,body,head,headG,ears,lids,armPiv,armPivR,tail,pts,bodyG,baseY:cat.position.y,baseRy:cat.rotation.y,
    ph:idx*1.37,hopAt:-9,spin:0,nextHop:3+idx*1.7,blinkAt:0,nextBlink:1+idx*.7,look:new THREE.Vector2(),lookT:new THREE.Vector2(),nextLook:idx*.9,smile:.4,lid:0,cheerHop:0};
   hitCats.push(body,head);cats.push(cat)});
 
  function update(t,dt,T){
   const asp=innerWidth/innerHeight,spread=asp>1?lerp(1,1.85,clamp((asp-1)/.9)):1;
-  islands.forEach(g=>{const u=g.userData,w=t-u.wob;g.position.x=u.x*spread;g.position.y=u.y+Math.sin(t*.8+u.ph)*.18;g.rotation.y=Math.sin(t*.25+u.ph)*.15+(w<1?Math.sin(w*18)*.12*(1-w):0)});
-  for(const b of bulbs){const on=.3+.7*Math.max(0,Math.sin(t*2.4+b.userData.p));b.material.color.copy(b.userData.c).multiplyScalar(.5+on*2.2)}
+  islands.forEach(g=>{const u=g.userData,w=t-u.wob;g.rotation.z=(w<1.4?Math.sin(w*13)*.07*Math.exp(-w*2.4):0)+Math.sin(t*.6+u.ph)*.012;g.position.x=u.x*spread;g.position.y=u.y+Math.sin(t*.8+u.ph)*.18;g.rotation.y=Math.sin(t*.25+u.ph)*.15+(w<1?Math.sin(w*18)*.12*(1-w):0)});
+  for(const {bs,cols,ph} of bulbSets){for(let k=0;k<cols.length;k++){const on=.3+.7*Math.pow(.5+.5*Math.sin(t*2.4-k*.8+ph),2);bs.setColorAt(k,bc3.copy(cols[k]).multiplyScalar(.6+on*2.2))}bs.instanceColor.needsUpdate=true}
   const cheer=T>=1&&T<=3.2;
   for(const cat of cats){const u=cat.userData,ph=u.ph;
    // hop scheduling
@@ -339,23 +332,23 @@ export function createIslands({world,catData,sfx=()=>{}}){
    else if(!cheer&&t>u.nextHop&&(u.role==='hopper'||u.role==='waver'||u.role==='looker')){u.hopAt=t;u.nextHop=t+6+((ph*7.3)%5)}
    const hk=t-u.hopAt,hp=clamp((hk-.12)/.62),hop=hk>.12&&hk<.74?Math.sin(hp*PI)*(1-.15*hp):0,sq=hk<.12?-.1*Math.sin(hk/.12*PI*.5):hk<.74?.06*Math.sin(hp*PI):hk<1.1?-.08*Math.sin((hk-.74)/.36*PI)*(1-(hk-.74)/.36):0;
    cat.position.y=u.baseY+hop*(cheer?.22:.3);
-   const s0=cat.scale.x;u.bodyG.scale.set(1+sq,1-sq,1+sq);
+   if(hop<=0&&u.wasHop>0)u.sq.v=4.2;u.wasHop=hop;u.sq.to(0,dt);const q2=clamp(sq+u.sq.x+Math.sin(t*2+ph)*.01,-.22,.22);u.bodyG.scale.set(1+q2,1-q2,1+q2);u.talk+=((t-u.talkAt<.15?1:0)-u.talk)*(1-Math.pow(.001,dt));const vy=hk>.12&&hk<.74?Math.cos(hp*PI):0,er=u.earS.to(-vy*.4,dt);u.bodyG.rotation.z=Math.sin(t*1.1+ph)*.02+Math.sin(t*7.5+ph)*.05*u.talk;
    u.spin=Math.max(0,u.spin-dt*1.4);{const e=1-u.spin;cat.rotation.y=u.baseRy+(u.spin>0?(e*e*(3-2*e))*PI*2:0)}
    // look around
    if(t>u.nextLook){u.nextLook=t+1.8+((ph*3.1)%2.5);u.lookT.set(Math.sin(t*1.3+ph)*.6,Math.cos(t*.9+ph)*.25)}
    if(u.role==='looker'||u.role==='waver'||u.role==='hopper')u.look.lerp(u.lookT,1-Math.pow(.02,dt));
-   u.headG.rotation.set(-u.look.y*.5+(u.role==='groomer'?.35+Math.sin(t*6)*.08*(Math.sin(t*.5+ph)>0?1:0):0),u.look.x*.6+(u.role==='groomer'?-.5:0),Math.sin(t*1.4+ph)*.07+(u.role==='sleepy'?.25:0));
-   u.eyes.forEach(e=>e.rotation.set(-u.look.y*.5,u.look.x*.45,0));
+   u.headG.rotation.set(-u.look.y*.5+(u.role==='groomer'?.35+Math.sin(t*6)*.08*(Math.sin(t*.5+ph)>0?1:0):0),u.look.x*.6+(u.role==='groomer'?-.5:0),Math.sin(t*1.4+ph)*.07+(u.role==='sleepy'&&!u.talk?.25:0)+Math.sin(t*7.5+ph+1)*.07*u.talk);
+   u.eu.uLook.value.set(u.look.x*.45,u.look.y*.5);
    // expression
-   const happy=cheer||hk<.7;
-   const smileT=happy?1:.45,lidT=u.role==='sleepy'?(cheer?.55:.78+Math.sin(t*.7)*.12):happy?.58:u.role==='groomer'&&Math.sin(t*.5+ph)>0?.6:0;
+   const happy=cheer||hk<.7||u.talk>.5;
+   const smileT=happy?1:.45,lidT=u.talk>.5?.05:u.role==='sleepy'?(cheer?.55:.78+Math.sin(t*.7)*.12):happy?.9:u.role==='groomer'&&Math.sin(t*.5+ph)>0?.6:0;
    u.smile+=(smileT-u.smile)*(1-Math.pow(.01,dt));u.lid+=(lidT-u.lid)*(1-Math.pow(.003,dt));
    if(t>u.nextBlink){u.blinkAt=t;u.nextBlink=t+2.5+((ph*5.7)%2.8)}
    const bk=t-u.blinkAt<.14?Math.sin((t-u.blinkAt)/.14*PI):0,lid=Math.max(u.lid,bk);
-   u.lids.forEach(l=>l.rotation.x=lerp(-1.25,1.52,lid));u.his.forEach(h=>h.visible=lid<.5);u.arcs.forEach(a=>{const v=clamp((lid-.7)/.15);a.visible=v>0;a.scale.set(v,.8*v,1)});
+   u.lids.forEach(l=>l.rotation.x=lerp(-1.12,1.5,lid));u.head.morphTargetInfluences[3]=Math.max(u.talk*(.35+.65*Math.abs(Math.sin(t*9+ph)*Math.cos(t*3.3))),cheer?.7:0);u.arcs.forEach(a=>{const v=clamp((lid-.7)/.15);a.visible=v>0;a.scale.set(v,.8*v,1)});
    u.head.morphTargetInfluences[0]=u.smile;u.head.morphTargetInfluences[1]=hk<.25?1-hk/.25:0;
    u.body.morphTargetInfluences[0]=.5+.5*Math.sin(t*(u.role==='sleepy'?1.2:2.2)+ph);
-   u.ears.forEach((e,i)=>{const s=i?1:-1,tw=.35*Math.pow(Math.max(0,Math.sin(t*1.1+ph*3+i*2)),24);e.rotation.set(-.12+tw,s*.25,-s*.36-s*tw*.3)});
+   u.ears.forEach((e,i)=>{const s=i?1:-1,tw=.35*Math.pow(Math.max(0,Math.sin(t*1.1+ph*3+i*2)),24);e.rotation.set(-.1+tw-er*.4,s*.22,-s*(.3+er*.5)-s*tw*.3)});
    // arm
    const wave=u.role==='waver'&&(cheer||Math.sin(t*.6+ph)>.3)||(cheer&&u.role==='hopper');
    const targetZ=wave?.55+Math.sin(t*6+ph)*.38:u.role==='groomer'&&Math.sin(t*.5+ph)>0?.9+Math.sin(t*6)*.15:PI-.08;
@@ -363,13 +356,13 @@ export function createIslands({world,catData,sfx=()=>{}}){
    {const rz=cheer?-.45+Math.sin(t*6+ph+1)*.3:-(PI-.12)+Math.sin(t*1.1+ph)*.04;u.armPivR.rotation.z+=(rz-u.armPivR.rotation.z)*(1-Math.pow(.02,dt))}
    // tail
    const sw0=u.role==='sleepy'?.8:2.4;
-   for(let i=0;i<=16;i++){const v=i/16,sw=Math.sin(t*sw0+ph-v*2.4)*.35*v;u.pts[i].set(.12+.45*v*Math.cos(sw)+.25*v*v*v,.3+.85*v-.2*Math.pow(v,4),-.46-.15*v+.25*Math.sin(sw)*v)}
+   for(let i=0;i<=18;i++){const v=i/18,sw=Math.sin(t*sw0+ph-v*2.6)*.45*v;u.pts[i].set(.12+.45*v*Math.cos(sw)+.25*v*v*v,.3+.85*v-.2*Math.pow(v,4),-.46-.15*v+.25*Math.sin(sw)*v)}
    u.tail.update(u.pts,v=>.095*(1-v*.35)*(v>.94?Math.sqrt(Math.max(0,(1-v)/.06)):1))}
  }
 
  function tap(raycaster){
   const h=raycaster.intersectObjects(hitCats,false)[0];
-  if(h){const cat=h.object.userData.mini,u=cat.userData;u.hopAt=performance.now()/1000;u.spin=1;sfx('meow',1.3+Math.random()*.4);return true}
+  if(h){const cat=h.object.userData.mini,u=cat.userData;u.hopAt=performance.now()/1000;u.spin=1;u.sq.v=-3;sfx('meow',1.3+Math.random()*.4);return true}
   const hi=raycaster.intersectObjects(hitIsland,false)[0];
   if(hi){hi.object.userData.island.userData.wob=performance.now()/1000;return true}
   return false}
