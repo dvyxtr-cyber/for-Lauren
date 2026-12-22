@@ -50,7 +50,7 @@ export const comicShader={uniforms:comicU,vertexShader:'varying vec2 vUv;void ma
   float a1=texture2D(tDiffuse,q+vec2(e.x,0.)).a,a2=texture2D(tDiffuse,q-vec2(e.x,0.)).a,a3=texture2D(tDiffuse,q+vec2(0.,e.y)).a,a4=texture2D(tDiffuse,q-vec2(0.,e.y)).a;
   float mn=min(d,min(min(a1,a2),min(a3,a4)));float lp=(abs(a1+a2-2.*d)+abs(a3+a4-2.*d))/max(mn,.2);float ink=smoothstep(.034,.066,lp)*smoothstep(75.,40.,mn);
   // colour plates printed slightly out of register; the background slips further, like a lens losing focus
-  float far=smoothstep(focus*1.12,focus*2.1,d);vec2 o=px*w*(vec2(.9,-.55)+vec2(1.5,-.8)*far)+vec2(.02*g+abs(gx)*.25,0.);
+  float far=smoothstep(focus*1.12,focus*2.1,d);vec2 o=px*w*(vec2(.9,-.55)*mix(.25,1.,smoothstep(focus*.55,focus*.75,d))+vec2(1.5,-.8)*far)+vec2(.02*g+abs(gx)*.25,0.);
   vec3 c;vec4 c0=texture2D(tDiffuse,uv);c.g=c0.g;c.r=texture2D(tDiffuse,uv+o).r;c.b=texture2D(tDiffuse,uv-o).b;
   if(g>.35&&h1(floor(t*18.)+3.)>.6)c=c.brg;
   c=mix(c,vec3(.022,.004,.045),ink*.96);
